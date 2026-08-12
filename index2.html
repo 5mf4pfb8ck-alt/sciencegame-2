@@ -1,0 +1,1220 @@
+<!DOCTYPE html>
+<html lang="th" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WebAR Science Lab: Matter Explorer (3 สถานะของสสาร)</title>
+    
+    <!-- Google Fonts: Prompt & Kanit for Thai support -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;700&family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Prompt', 'Kanit', 'sans-serif'],
+                    },
+                    colors: {
+                        solid: '#3B82F6',   // Blue
+                        liquid: '#10B981',  // Emerald Green
+                        gas: '#F59E0B',     // Amber
+                        labDark: '#0F172A',
+                    },
+                    animation: {
+                        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                        'bounce-short': 'bounceShort 0.5s ease-in-out infinite alternate',
+                        'float': 'float 3s ease-in-out infinite',
+                    },
+                    keyframes: {
+                        bounceShort: {
+                            '0%': { transform: 'translateY(0)' },
+                            '100%': { transform: 'translateY(-8px)' },
+                        },
+                        float: {
+                            '0%, 100%': { transform: 'translateY(0px)' },
+                            '50%': { transform: 'translateY(-10px)' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- MediaPipe Libraries via CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <!-- Custom Style Overlays -->
+    <style>
+        body {
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+            overflow: hidden;
+            background-color: #0b0f19;
+            color: #f8fafc;
+        }
+        
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+
+        .glass-card {
+            background: rgba(30, 41, 59, 0.85);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+        }
+
+        /* Mirror Video for natural Hand Interaction */
+        #webcamVideo {
+            transform: scaleX(-1);
+            object-fit: cover;
+        }
+
+        .drop-zone {
+            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .drop-zone.active-target {
+            transform: scale(1.05);
+            filter: brightness(1.3);
+            box-shadow: 0 0 25px currentColor;
+        }
+
+        /* Custom Scrollbar for Modals */
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.5);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(59, 130, 246, 0.5);
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body class="h-full w-full font-sans overflow-hidden select-none">
+
+    <!-- Background AR View (Webcam Video & Overlay Canvas) -->
+    <div class="relative w-full h-full overflow-hidden">
+        <video id="webcamVideo" class="absolute inset-0 w-full h-full object-cover z-0" playsinline></video>
+        <canvas id="arCanvas" class="absolute inset-0 w-full h-full z-10 pointer-events-none"></canvas>
+
+        <!-- UI Overlay Layer -->
+        <div id="uiOverlay" class="absolute inset-0 z-20 flex flex-col justify-between p-3 sm:p-5 pointer-events-none">
+            
+            <!-- Top HUD Header -->
+            <header class="w-full flex items-center justify-between gap-2 pointer-events-auto">
+                <!-- Level & Title Badge -->
+                <div class="glass-panel rounded-2xl px-3 py-2 sm:px-5 sm:py-2.5 flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-lg text-white shadow-lg">
+                        <span id="levelDisplay">1</span>/3
+                    </div>
+                    <div>
+                        <h1 class="text-xs sm:text-sm font-semibold text-blue-300 tracking-wider">SCIENCE LAB WebAR</h1>
+                        <p id="levelTitle" class="text-sm sm:text-base font-bold text-white leading-none">ด่าน 1: แยกชนิดสสารรอบตัว</p>
+                    </div>
+                </div>
+
+                <!-- Stats HUD: Hearts, Timer, Score, FPS -->
+                <div class="flex items-center gap-2 sm:gap-3">
+                    <!-- Timer -->
+                    <div class="glass-panel px-3 py-2 rounded-xl flex items-center gap-2">
+                        <i class="fa-solid fa-clock text-amber-400 text-base sm:text-lg"></i>
+                        <span id="timerDisplay" class="font-mono text-base sm:text-xl font-bold text-amber-300">60s</span>
+                    </div>
+
+                    <!-- Hearts -->
+                    <div class="glass-panel px-3 py-2 rounded-xl flex items-center gap-1.5">
+                        <div id="heartsContainer" class="flex items-center gap-1 text-rose-500 text-sm sm:text-lg">
+                            <i class="fa-solid fa-heart animate-pulse"></i>
+                            <i class="fa-solid fa-heart animate-pulse"></i>
+                            <i class="fa-solid fa-heart animate-pulse"></i>
+                        </div>
+                    </div>
+
+                    <!-- Score & Combo Badge -->
+                    <div class="glass-panel px-3.5 py-2 rounded-xl flex items-center gap-3">
+                        <div>
+                            <div class="text-[10px] text-gray-400 uppercase font-semibold">คะแนน</div>
+                            <div id="scoreDisplay" class="text-lg sm:text-2xl font-black text-emerald-400 leading-none">0</div>
+                        </div>
+                        <div id="comboBadge" class="hidden bg-gradient-to-r from-amber-500 to-red-500 text-white font-extrabold text-xs px-2 py-1 rounded-lg animate-bounce">
+                            COMBO x<span id="comboCount">1</span>
+                        </div>
+                    </div>
+
+                    <!-- Control Buttons (Audio & Camera Fallback Indicator) -->
+                    <div class="flex items-center gap-1.5">
+                        <button id="soundToggleBtn" class="glass-panel w-10 h-10 rounded-xl flex items-center justify-center text-gray-200 hover:text-white hover:bg-slate-800 transition">
+                            <i class="fa-solid fa-volume-high text-lg"></i>
+                        </button>
+                        <div id="inputModeBadge" title="โหมดการควบคุม" class="glass-panel px-2.5 py-2 rounded-xl text-xs font-semibold text-cyan-300 flex items-center gap-1.5">
+                            <i class="fa-solid fa-hand-pointer text-sm"></i>
+                            <span id="inputModeText" class="hidden sm:inline">Hand Track</span>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Middle Screen Floating Notifications / Hint Display -->
+            <div id="gameNotificationContainer" class="w-full flex flex-col items-center gap-2 pointer-events-none my-auto">
+                <div id="hintBox" class="hidden glass-panel max-w-md px-4 py-2.5 rounded-2xl border border-amber-400/30 text-amber-200 text-xs sm:text-sm text-center shadow-2xl animate-fade-in pointer-events-auto">
+                    <i class="fa-solid fa-lightbulb text-amber-400 mr-1.5"></i>
+                    <span id="hintText">คำใบ้: สสารนี้จัดอยู่ในกลุ่มไหน?</span>
+                </div>
+            </div>
+
+            <!-- Bottom Drop Zones (Solid, Liquid, Gas) -->
+            <div class="w-full grid grid-cols-3 gap-2 sm:gap-4 pointer-events-auto pb-2">
+                <!-- Drop Zone 1: Solid -->
+                <div id="zone-solid" data-type="solid" class="drop-zone glass-panel rounded-2xl p-2.5 sm:p-4 border-2 border-blue-500/40 bg-gradient-to-b from-blue-900/30 to-blue-950/80 text-center flex flex-col items-center justify-center relative overflow-hidden group">
+                    <div class="absolute inset-0 bg-blue-500/10 opacity-0 group-hover:opacity-100 transition"></div>
+                    <div class="w-10 h-10 sm:w-14 sm:h-14 rounded-full bg-blue-500/20 text-blue-400 flex items-center justify-center text-xl sm:text-3xl mb-1 border border-blue-400/40">
+                        <i class="fa-solid fa-cube"></i>
+                    </div>
+                    <h2 class="text-sm sm:text-xl font-black text-blue-300 tracking-wide">ของแข็ง</h2>
+                    <span class="text-[10px] sm:text-xs text-blue-200/70 font-light hidden sm:block">Solid (รูปร่าง&ปริมาตรคงที่)</span>
+                </div>
+
+                <!-- Drop Zone 2: Liquid -->
+                <div id="zone-liquid" data-type="liquid" class="drop-zone glass-panel rounded-2xl p-2.5 sm:p-4 border-2 border-emerald-500/40 bg-gradient-to-b from-emerald-900/30 to-emerald-950/80 text-center flex flex-col items-center justify-center relative overflow-hidden group">
+                    <div class="absolute inset-0 bg-emerald-500/10 opacity-0 group-hover:opacity-100 transition"></div>
+                    <div class="w-10 h-10 sm:w-14 sm:h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center text-xl sm:text-3xl mb-1 border border-emerald-400/40">
+                        <i class="fa-solid fa-droplet"></i>
+                    </div>
+                    <h2 class="text-sm sm:text-xl font-black text-emerald-300 tracking-wide">ของเหลว</h2>
+                    <span class="text-[10px] sm:text-xs text-emerald-200/70 font-light hidden sm:block">Liquid (ปริมาตรคงที่ เปลี่ยนรูปร่าง)</span>
+                </div>
+
+                <!-- Drop Zone 3: Gas -->
+                <div id="zone-gas" data-type="gas" class="drop-zone glass-panel rounded-2xl p-2.5 sm:p-4 border-2 border-amber-500/40 bg-gradient-to-b from-amber-900/30 to-amber-950/80 text-center flex flex-col items-center justify-center relative overflow-hidden group">
+                    <div class="absolute inset-0 bg-amber-500/10 opacity-0 group-hover:opacity-100 transition"></div>
+                    <div class="w-10 h-10 sm:w-14 sm:h-14 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-xl sm:text-3xl mb-1 border border-amber-400/40">
+                        <i class="fa-solid fa-wind"></i>
+                    </div>
+                    <h2 class="text-sm sm:text-xl font-black text-amber-300 tracking-wide">แก๊ส</h2>
+                    <span class="text-[10px] sm:text-xs text-amber-200/70 font-light hidden sm:block">Gas (ฟุ้งกระจายเต็มภาชนะ)</span>
+                </div>
+            </div>
+            
+            <!-- Bottom Controls Bar -->
+            <div class="w-full flex items-center justify-between text-xs text-slate-400 pointer-events-auto px-1">
+                <div class="flex items-center gap-2">
+                    <span id="fpsDisplay" class="font-mono bg-slate-900/80 px-2 py-1 rounded text-cyan-400 border border-slate-700">FPS: 60</span>
+                    <button id="hintBtn" class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-300 rounded-lg flex items-center gap-1 transition">
+                        <i class="fa-solid fa-lightbulb"></i> ขอคำใบ้
+                    </button>
+                </div>
+                <div class="text-[11px] text-slate-300/80">
+                    <i class="fa-solid fa-hand-back-fist text-cyan-400 mr-1"></i> หนีบนิ้วชี้+นิ้วโป้งเพื่อจับ (Pinch & Drag)
+                </div>
+            </div>
+        </div>
+
+        <!-- Start Menu Modal Overlay -->
+        <div id="startModal" class="absolute inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+            <div class="glass-card max-w-lg w-full rounded-3xl p-6 sm:p-8 text-center border border-cyan-500/30 shadow-2xl relative overflow-hidden">
+                <div class="w-20 h-20 mx-auto mb-4 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-4xl text-white shadow-lg shadow-cyan-500/30 animate-float">
+                    <i class="fa-solid fa-atom"></i>
+                </div>
+                <h1 class="text-2xl sm:text-3xl font-black text-white mb-2 tracking-tight">WebAR Matter Explorer</h1>
+                <p class="text-cyan-300 text-sm mb-6">เกมเรียนรู้วิทยาศาสตร์: เปรียบเทียบสมบัติ 3 สถานะของสสาร</p>
+
+                <!-- Instructions -->
+                <div class="bg-slate-900/80 rounded-2xl p-4 text-left text-xs sm:text-sm text-slate-300 mb-6 border border-slate-800 space-y-2.5">
+                    <div class="font-bold text-white text-sm mb-1 flex items-center gap-2">
+                        <i class="fa-solid fa-circle-info text-cyan-400"></i> วิธีการเล่นเกม:
+                    </div>
+                    <div class="flex items-start gap-2.5">
+                        <span class="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">1</span>
+                        <span><b>การจับด้วยมือ (Hand Tracking):</b> ชูมือหน้ากล้อง หนีบนิ้วชี้และนิ้วโป้งเข้าหากัน (Pinch) เพื่อ **"จับวัตถุ"** แล้วลากไปวางในโซนที่ถูกต้อง</span>
+                    </div>
+                    <div class="flex items-start gap-2.5">
+                        <span class="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">2</span>
+                        <span><b>การเล่นด้วยเมาส์/สัมผัส:</b> หากไม่มีกล้อง สามารถใช้เมาส์หรือนิ้วแตะลากวัตถุได้ทันที</span>
+                    </div>
+                    <div class="flex items-start gap-2.5">
+                        <span class="w-5 h-5 rounded-full bg-cyan-500/20 text-cyan-400 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5">3</span>
+                        <span><b>เป้าหมาย:</b> แยกสสารและคุณสมบัติให้ถูกต้องทั้ง 3 ด่าน โดยตอบถูกต่อเนื่องเพื่อทำ Combo คะแนนสูง!</span>
+                    </div>
+                </div>
+
+                <!-- Camera Selection / Action Buttons -->
+                <div class="space-y-3">
+                    <button id="startGameBtn" class="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 text-white font-bold text-base sm:text-lg shadow-lg hover:shadow-cyan-500/40 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-camera text-xl"></i> เปิดกล้อง & เริ่มทดลอง WebAR
+                    </button>
+                    <button id="startFallbackBtn" class="w-full py-2.5 px-6 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs sm:text-sm border border-slate-700 transition flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-mouse-pointer"></i> เล่นโหมดทั่วไป (ใช้ เมาส์ / ทัชสกรีน)
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Knowledge Summary Screen Modal (Showed after each level cleared) -->
+        <div id="knowledgeModal" class="hidden absolute inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md">
+            <div class="glass-card max-w-xl w-full rounded-3xl p-6 sm:p-8 text-slate-200 border border-indigo-500/40 shadow-2xl relative overflow-hidden flex flex-col max-h-[90vh]">
+                <!-- Header -->
+                <div class="text-center mb-4 shrink-0">
+                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-semibold text-xs mb-2">
+                        <i class="fa-solid fa-circle-check"></i> ผ่านด่านสำเร็จ!
+                    </div>
+                    <h2 id="knowledgeTitle" class="text-2xl sm:text-3xl font-black text-white">สรุปองค์ความรู้เรื่อง สสาร</h2>
+                </div>
+
+                <!-- Knowledge Content Scrollable Container -->
+                <div id="knowledgeBody" class="overflow-y-auto pr-1 space-y-4 my-2 text-xs sm:text-sm">
+                    <!-- Dynamic Content Inserted Here -->
+                </div>
+
+                <!-- Footer Action Button -->
+                <div class="mt-4 pt-3 border-t border-slate-800 flex justify-end shrink-0">
+                    <button id="nextLevelBtn" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold text-sm sm:text-base shadow-lg shadow-emerald-500/30 transition flex items-center justify-center gap-2">
+                        <span>ไปด่านถัดไป</span> <i class="fa-solid fa-arrow-right"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- End Game Modal (Victory / Game Over) -->
+        <div id="endGameModal" class="hidden absolute inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/95 backdrop-blur-lg">
+            <div class="glass-card max-w-md w-full rounded-3xl p-6 sm:p-8 text-center border border-amber-500/40 shadow-2xl relative overflow-hidden">
+                <!-- Trophy / Status Icon -->
+                <div id="endIconContainer" class="w-24 h-24 mx-auto mb-4 rounded-3xl bg-gradient-to-tr from-amber-400 to-yellow-600 flex items-center justify-center text-5xl text-slate-950 shadow-xl shadow-amber-500/20">
+                    <i class="fa-solid fa-trophy"></i>
+                </div>
+
+                <h2 id="endTitle" class="text-2xl sm:text-3xl font-black text-white mb-1">ยินดีด้วย! ภารกิจสำเร็จ</h2>
+                <p id="endSubtitle" class="text-xs sm:text-sm text-amber-300 mb-6">คุณคือ Master of Matter ผู้เชี่ยวชาญสมบัติของสสาร!</p>
+
+                <!-- Rank Rating Badge -->
+                <div class="bg-slate-900/80 rounded-2xl p-4 mb-6 border border-slate-800">
+                    <div class="text-xs text-slate-400 uppercase tracking-widest font-semibold mb-1">ระดับประเมิน (Rank)</div>
+                    <div id="rankBadge" class="text-4xl font-black text-amber-400 tracking-wider">RANK S</div>
+                    
+                    <div class="grid grid-cols-2 gap-3 mt-4 pt-3 border-t border-slate-800 text-left text-xs">
+                        <div>
+                            <span class="text-slate-400">คะแนนรวม:</span>
+                            <div id="finalScore" class="text-lg font-extrabold text-emerald-400">0</div>
+                        </div>
+                        <div>
+                            <span class="text-slate-400">เวลาทั้งหมด:</span>
+                            <div id="finalTime" class="text-lg font-extrabold text-cyan-400">0 วินาที</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Unlocked Achievements Badges -->
+                <div class="mb-6 text-left">
+                    <div class="text-xs text-slate-400 font-semibold mb-2">เหรียญตราเกียรติยศ (Achievements):</div>
+                    <div id="achievementsList" class="flex flex-wrap gap-2">
+                        <!-- Badges dynamically inserted -->
+                    </div>
+                </div>
+
+                <!-- Restart Button -->
+                <button id="restartBtn" class="w-full py-3.5 px-6 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:to-purple-500 text-white font-bold text-base shadow-xl shadow-indigo-500/30 transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-rotate-right"></i> เล่นใหม่อีกครั้ง
+                </button>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        /**
+         * WebAR Matter Explorer Science Game
+         * Full ES6 Architecture & MediaPipe Hands Integration
+         */
+
+        // ==========================================
+        // 1. WEB AUDIO SYNTHESIZER (Sound Effects)
+        // ==========================================
+        class SoundEngine {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            playGrab() {
+                if (this.muted || !this.ctx) return;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(250, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(500, this.ctx.currentTime + 0.08);
+                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.08);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.08);
+            }
+
+            playCorrect() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                // Happy Triad (E5, G#5, B5)
+                [659.25, 830.61, 987.77].forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+                    gain.gain.setValueAtTime(0.25, now + idx * 0.06);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.25);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now + idx * 0.06);
+                    osc.stop(now + idx * 0.06 + 0.25);
+                });
+            }
+
+            playWrong() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(180, now);
+                osc.frequency.linearRampToValueAtTime(90, now + 0.25);
+                gain.gain.setValueAtTime(0.3, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(now + 0.25);
+            }
+
+            playLevelComplete() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
+                notes.forEach((freq, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + idx * 0.1);
+                    gain.gain.setValueAtTime(0.3, now + idx * 0.1);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.35);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start(now + idx * 0.1);
+                    osc.stop(now + idx * 0.1 + 0.35);
+                });
+            }
+
+            playCombo() {
+                if (this.muted || !this.ctx) return;
+                const now = this.ctx.currentTime;
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(800, now);
+                osc.frequency.exponentialRampToValueAtTime(1600, now + 0.15);
+                gain.gain.setValueAtTime(0.2, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(now + 0.15);
+            }
+        }
+
+        const sound = new SoundEngine();
+
+        // ==========================================
+        // 2. SCIENCE CONTENT & GAME LEVELS DATA
+        // ==========================================
+        const GAME_LEVELS = [
+            {
+                level: 1,
+                title: "ด่าน 1: แยกชนิดสสารรอบตัว",
+                subtitle: "จำแนกวัตถุและสารเคมีในชีวิตประจำวันเข้าสู่สถานะที่ถูกต้อง",
+                timeLimit: 60,
+                items: [
+                    { id: "i1", name: "ก้อนหิน", type: "solid", icon: "fa-cube", color: "#3B82F6", hint: "จับต้องได้ มีรูปร่างแน่นอน ไม่เปลี่ยนไปตามภาชนะ" },
+                    { id: "i2", name: "น้ำดื่ม", type: "liquid", icon: "fa-glass-water", color: "#10B981", hint: "ไหลได้ ไหลจากที่สูงลงที่ต่ำ รูปร่างเปลี่ยนตามภาชนะ" },
+                    { id: "i3", name: "อากาศในลูกโป่ง", type: "gas", icon: "fa-wind", color: "#F59E0B", hint: "ฟุ้งกระจายได้ดี ปริมาตรและรูปร่างไม่แน่นอน" },
+                    { id: "i4", name: "ไม้บรรทัดเหล็ก", type: "solid", icon: "fa-ruler", color: "#3B82F6", hint: "แข็งแรง อนุภาคชิดติดกัน ไม่เปลี่ยนรูปร่างง่ายๆ" },
+                    { id: "i5", name: "น้ำส้มสายชู", type: "liquid", icon: "fa-bottle-droplet", color: "#10B981", hint: "เป็นของเหลว มีปริมาตรคงที่ แต่รูปร่างตามขวดบรรจุ" },
+                    { id: "i6", name: "ควันไฟ", type: "gas", icon: "fa-smog", color: "#F59E0B", hint: "ลอยสูงขึ้นและฟุ้งกระจายเต็มพื้นที่" }
+                ],
+                knowledge: {
+                    title: "สรุปความรู้: 3 สถานะของสสารรอบตัวเรา",
+                    content: `
+                        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                            <div class="bg-blue-950/60 border border-blue-500/30 p-3 rounded-xl">
+                                <div class="text-blue-400 font-bold text-sm mb-1"><i class="fa-solid fa-cube mr-1"></i> ของแข็ง (Solid)</div>
+                                <p class="text-xs text-slate-300">มีมวล ต้องการที่อยู่ **รูปร่างและปริมาตรคงที่** แน่นอน ไม่เปลี่ยนแปลงตามภาชนะ เช่น ก้อนหิน ไม้ เหล็ก</p>
+                            </div>
+                            <div class="bg-emerald-950/60 border border-emerald-500/30 p-3 rounded-xl">
+                                <div class="text-emerald-400 font-bold text-sm mb-1"><i class="fa-solid fa-droplet mr-1"></i> ของเหลว (Liquid)</div>
+                                <p class="text-xs text-slate-300">มีมวล ต้องการที่อยู่ **ปริมาตรคงที่** แต่ **รูปร่างเปลี่ยนแปลงตามภาชนะ** ที่บรรจุ เช่น น้ำ นม น้ำมัน</p>
+                            </div>
+                            <div class="bg-amber-950/60 border border-amber-500/30 p-3 rounded-xl">
+                                <div class="text-amber-400 font-bold text-sm mb-1"><i class="fa-solid fa-wind mr-1"></i> แก๊ส (Gas)</div>
+                                <p class="text-xs text-slate-300">มีมวล ต้องการที่อยู่ **รูปร่างและปริมาตรเปลี่ยนแปลง** ตามภาชนะ และฟุ้งกระจายได้เต็มภาชนะเสมอ เช่น อากาศ ควัน</p>
+                            </div>
+                        </div>
+                    `
+                }
+            },
+            {
+                level: 2,
+                title: "ด่าน 2: คุณสมบัติการจัดเรียงอนุภาค",
+                subtitle: "วิเคราะห์คุณสมบัติและพฤติกรรมระดับอนุภาคของสสาร",
+                timeLimit: 55,
+                items: [
+                    { id: "i7", name: "อนุภาคเรียงชิดติดกันแน่น", type: "solid", icon: "fa-border-all", color: "#3B82F6", hint: "ยึดเหนี่ยวกันแน่นมาก เคลื่อนที่ไม่ได้ สั่นอยู่กับที่" },
+                    { id: "i8", name: "อนุภาคอยู่ห่างกัน ฟุ้งกระจายอิสระ", type: "gas", icon: "fa-braille", color: "#F59E0B", hint: "แรงยึดเหนี่ยวน้อยมาก เคลื่อนที่ได้ทุกทิศทาง" },
+                    { id: "i9", name: "อนุภาคอยู่ใกล้กัน แต่เคลื่อนที่ไหลได้", type: "liquid", icon: "fa-water", color: "#10B981", hint: "เคลื่อนที่ลื่นไหลไปมาได้ แต่ยังมีแรงยึดเหนี่ยวบ้าง" },
+                    { id: "i10", name: "มีรูปร่างและปริมาตรแน่นอนเสมอ", type: "solid", icon: "fa-shapes", color: "#3B82F6", hint: "ไม่เปลี่ยนรูปร่างเมื่อย้ายไปใส่ภาชนะอื่น" },
+                    { id: "i11", name: "อัดให้ปริมาตรลดลงได้ง่ายมาก", type: "gas", icon: "fa-compress", color: "#F59E0B", hint: "เพราะอนุภาคมีระยะห่างกันมากจึงถูกอัดได้ง่าย" },
+                    { id: "i12", name: "รักษาระดับผิวหน้าเป็นแนวราบ", type: "liquid", icon: "fa-bars-staggered", color: "#10B981", hint: "ของเหลวเมื่ออยู่นิ่ง ผิวหน้าจะอยู่ในแนวราบเสมอ" }
+                ],
+                knowledge: {
+                    title: "สรุปความรู้: การจัดเรียงอนุภาคในสสาร",
+                    content: `
+                        <div class="space-y-3">
+                            <div class="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                                <div class="font-bold text-blue-400 text-xs mb-1">🔷 อนุภาคของแข็ง (Solid Particles)</div>
+                                <p class="text-xs text-slate-300">แรงยึดเหนี่ยวระหว่างอนุภาคสูงมาก อนุภาคอยู่ชิดติดกันเป็นระเบียบ จึงทำให้มีรูปร่างและปริมาตรแน่ชัด</p>
+                            </div>
+                            <div class="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                                <div class="font-bold text-emerald-400 text-xs mb-1">🟢 อนุภาคของเหลว (Liquid Particles)</div>
+                                <p class="text-xs text-slate-300">แรงยึดเหนี่ยวน้อยกว่าของแข็ง อนุภาคอยู่ใกล้กันแต่เคลื่อนที่หมุนเวียนได้ จึงไหลได้และเปลี่ยนรูปร่างตามภาชนะ</p>
+                            </div>
+                            <div class="p-3 bg-slate-900/90 rounded-xl border border-slate-800">
+                                <div class="font-bold text-amber-400 text-xs mb-1">🟡 อนุภาคแก๊ส (Gas Particles)</div>
+                                <p class="text-xs text-slate-300">แรงยึดเหนี่ยวน้อยมาก อนุภาคอยู่ห่างกันมาก เคลื่อนที่ได้อิสระทุกทิศทาง จึงฟุ้งกระจายเต็มภาชนะและถูกอัดได้ง่าย</p>
+                            </div>
+                        </div>
+                    `
+                }
+            },
+            {
+                level: 3,
+                title: "ด่าน 3: สสารเชิงซ้อนและเคสพิเศษ",
+                subtitle: "วิเคราะห์สสารที่มีคุณสมบัติซับซ้อนในชีวิตจริง",
+                timeLimit: 50,
+                items: [
+                    { id: "i13", name: "ไอน้ำจากกาต้มน้ำ", type: "gas", icon: "fa-cloud", color: "#F59E0B", hint: "สถานะแก๊สของน้ำ เกิดจากการได้รับความร้อนจนระเหย" },
+                    { id: "i14", name: "วุ้น / เจลลี่", type: "liquid", icon: "fa-bowl-rice", color: "#10B981", hint: "สารผสมคอลลอยด์ที่มีน้ำเป็นส่วนประกอบหลัก" },
+                    { id: "i15", name: "ผงแป้งในถ้วย", type: "solid", icon: "fa-dust", color: "#3B82F6", hint: "แม้อยู่ในถ้วย แต่เม็ดแป้งแต่ละเม็ดมีรูปร่างแน่นอน" },
+                    { id: "i16", name: "ก๊าซหุงต้ม (LPG ในถัง)", type: "gas", icon: "fa-fire-burner", color: "#F59E0B", hint: "คือแก๊สที่ถูกอัดด้วยความดันสูงจนกลายเป็นของเหลวในถัง" },
+                    { id: "i17", name: "น้ำอัดลม", type: "liquid", icon: "fa-bottle-water", color: "#10B981", hint: "ของเหลวที่มีแก๊สคาร์บอนไดออกไซด์ละลายอยู่" },
+                    { id: "i18", name: "เกลือแกง (เกล็ด)", type: "solid", icon: "fa-gem", color: "#3B82F6", hint: "ผลึกของแข็ง รูปร่างเป็นลูกบาศก์แน่นอน" }
+                ],
+                knowledge: {
+                    title: "สรุปความรู้ระดับสูง: สสารและปรากฏการณ์รอบตัว",
+                    content: `
+                        <div class="space-y-2 text-xs text-slate-300">
+                            <p class="bg-indigo-950/60 p-2.5 rounded-lg border border-indigo-500/30">
+                                💡 <b>ข้อสังเกตผงละเอียด (ทราย, แป้ง, เกลือ):</b> เทใส่ภาชนะแล้วดูเหมือนเปลี่ยนรูปร่างตามภาชนะ แต่แท้จริงแล้ว **เม็ดแต่ละเม็ดคือของแข็ง** เพราะอนุภาคของแต่ละเม็ดมีรูปร่างและปริมาตรคงที่!
+                            </p>
+                            <p class="bg-amber-950/60 p-2.5 rounded-lg border border-amber-500/30">
+                                💡 <b>การเปลี่ยนสถานะของน้ำ:</b> น้ำแข็ง (ของแข็ง) ➔ น้ำ (ของเหลว) ➔ ไอน้ำ (แก๊ส) สารชนิดเดียวกันสามารถเปลี่ยนสถานะได้เมื่อได้รับหรือสูญเสียความร้อน
+                            </p>
+                        </div>
+                    `
+                }
+            }
+        ];
+
+        // ==========================================
+        // 3. GLOBAL GAME STATE & DOM REFERENCES
+        // ==========================================
+        const state = {
+            isPlaying: false,
+            currentLevelIdx: 0,
+            score: 0,
+            combo: 0,
+            maxCombo: 0,
+            hearts: 3,
+            timeLeft: 60,
+            timerInterval: null,
+            totalTimeSpent: 0,
+            startTime: 0,
+            
+            // Active Items Queue
+            itemsQueue: [],
+            currentItem: null,
+            itemPos: { x: 0, y: 0 },
+            isDragging: false,
+            
+            // Hand Tracking & Cursor
+            handCursor: { x: -100, y: -100, isPinching: false, pinchDist: 999 },
+            isCameraActive: false,
+            lastFrameTime: performance.now(),
+            fps: 60,
+
+            // Particles
+            particles: []
+        };
+
+        // DOM Elements
+        const DOM = {
+            video: document.getElementById('webcamVideo'),
+            canvas: document.getElementById('arCanvas'),
+            ctx: document.getElementById('arCanvas').getContext('2d'),
+            
+            // HUD
+            levelDisplay: document.getElementById('levelDisplay'),
+            levelTitle: document.getElementById('levelTitle'),
+            timerDisplay: document.getElementById('timerDisplay'),
+            heartsContainer: document.getElementById('heartsContainer'),
+            scoreDisplay: document.getElementById('scoreDisplay'),
+            comboBadge: document.getElementById('comboBadge'),
+            comboCount: document.getElementById('comboCount'),
+            fpsDisplay: document.getElementById('fpsDisplay'),
+            soundToggleBtn: document.getElementById('soundToggleBtn'),
+            inputModeText: document.getElementById('inputModeText'),
+            hintBtn: document.getElementById('hintBtn'),
+            hintBox: document.getElementById('hintBox'),
+            hintText: document.getElementById('hintText'),
+            
+            // Modals
+            startModal: document.getElementById('startModal'),
+            startGameBtn: document.getElementById('startGameBtn'),
+            startFallbackBtn: document.getElementById('startFallbackBtn'),
+            
+            knowledgeModal: document.getElementById('knowledgeModal'),
+            knowledgeTitle: document.getElementById('knowledgeTitle'),
+            knowledgeBody: document.getElementById('knowledgeBody'),
+            nextLevelBtn: document.getElementById('nextLevelBtn'),
+            
+            endGameModal: document.getElementById('endGameModal'),
+            endTitle: document.getElementById('endTitle'),
+            endSubtitle: document.getElementById('endSubtitle'),
+            rankBadge: document.getElementById('rankBadge'),
+            finalScore: document.getElementById('finalScore'),
+            finalTime: document.getElementById('finalTime'),
+            achievementsList: document.getElementById('achievementsList'),
+            restartBtn: document.getElementById('restartBtn'),
+
+            // Zones
+            zones: {
+                solid: document.getElementById('zone-solid'),
+                liquid: document.getElementById('zone-liquid'),
+                gas: document.getElementById('zone-gas')
+            }
+        };
+
+        // Resize Canvas dynamically
+        function resizeCanvas() {
+            DOM.canvas.width = window.innerWidth;
+            DOM.canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // ==========================================
+        // 4. MEDIAPIPE HAND TRACKING SETUP
+        // ==========================================
+        let hands = null;
+        let camera = null;
+
+        function initMediaPipe() {
+            hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.65,
+                minTrackingConfidence: 0.65
+            });
+
+            hands.onResults(onHandResults);
+        }
+
+        function startCamera() {
+            initMediaPipe();
+            camera = new Camera(DOM.video, {
+                onFrame: async () => {
+                    if (state.isCameraActive) {
+                        await hands.send({ image: DOM.video });
+                    }
+                },
+                width: 1280,
+                height: 720
+            });
+
+            camera.start().then(() => {
+                state.isCameraActive = true;
+                DOM.inputModeText.textContent = "Hand Track";
+            }).catch(err => {
+                console.warn("Camera access failed, switching to Touch/Mouse Fallback", err);
+                state.isCameraActive = false;
+                DOM.inputModeText.textContent = "Touch/Mouse";
+            });
+        }
+
+        function onHandResults(results) {
+            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                state.handCursor.x = -100;
+                state.handCursor.y = -100;
+                state.handCursor.isPinching = false;
+                return;
+            }
+
+            const landmarks = results.multiHandLandmarks[0];
+            
+            // Landmark 8: Index Finger Tip, Landmark 4: Thumb Tip
+            const indexTip = landmarks[8];
+            const thumbTip = landmarks[4];
+
+            // Canvas Dimensions & Mirroring Correction
+            const canvasW = DOM.canvas.width;
+            const canvasH = DOM.canvas.height;
+
+            // X is mirrored because webcam video is flipped horizontally
+            const cursorX = (1 - indexTip.x) * canvasW;
+            const cursorY = indexTip.y * canvasH;
+
+            const thumbX = (1 - thumbTip.x) * canvasW;
+            const thumbY = thumbTip.y * canvasH;
+
+            // Euclidean distance between Thumb and Index Tip
+            const dx = cursorX - thumbX;
+            const dy = cursorY - thumbY;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            // Pinch Threshold in pixels (approx 45px for standard screens)
+            const pinchThreshold = 48;
+            const isPinching = distance < pinchThreshold;
+
+            state.handCursor.x = cursorX;
+            state.handCursor.y = cursorY;
+            state.handCursor.pinchDist = distance;
+            state.handCursor.isPinching = isPinching;
+
+            // Trigger Pinch Drag Logic
+            handleHandInteraction(cursorX, cursorY, isPinching);
+        }
+
+        // ==========================================
+        // 5. INTERACTION & DRAG-AND-DROP SYSTEM
+        // ==========================================
+        function handleHandInteraction(x, y, isPinching) {
+            if (!state.isPlaying || !state.currentItem) return;
+
+            // Grab Item logic
+            if (isPinching && !state.isDragging) {
+                const distToCard = Math.hypot(x - state.itemPos.x, y - state.itemPos.y);
+                if (distToCard < 90) { // Card Radius hit zone
+                    state.isDragging = true;
+                    sound.playGrab();
+                }
+            } else if (!isPinching && state.isDragging) {
+                // Drop Item logic
+                state.isDragging = false;
+                checkDropZone(state.itemPos.x, state.itemPos.y);
+            }
+
+            if (state.isDragging) {
+                state.itemPos.x = x;
+                state.itemPos.y = y;
+            }
+        }
+
+        // Mouse & Touch Fallback Support
+        function setupFallbackInput() {
+            const handleStart = (e) => {
+                if (!state.isPlaying || !state.currentItem || state.isCameraActive) return;
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                const dist = Math.hypot(clientX - state.itemPos.x, clientY - state.itemPos.y);
+                if (dist < 90) {
+                    state.isDragging = true;
+                    sound.playGrab();
+                }
+            };
+
+            const handleMove = (e) => {
+                if (!state.isPlaying || !state.isDragging || state.isCameraActive) return;
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                state.itemPos.x = clientX;
+                state.itemPos.y = clientY;
+            };
+
+            const handleEnd = () => {
+                if (!state.isPlaying || !state.isDragging || state.isCameraActive) return;
+                state.isDragging = false;
+                checkDropZone(state.itemPos.x, state.itemPos.y);
+            };
+
+            window.addEventListener('mousedown', handleStart);
+            window.addEventListener('mousemove', handleMove);
+            window.addEventListener('mouseup', handleEnd);
+
+            window.addEventListener('touchstart', handleStart, { passive: true });
+            window.addEventListener('touchmove', handleMove, { passive: true });
+            window.addEventListener('touchend', handleEnd);
+        }
+
+        // Check if item is dropped into one of the 3 zones
+        function checkDropZone(x, y) {
+            if (!state.currentItem) return;
+
+            let droppedZoneType = null;
+
+            for (const [type, el] of Object.entries(DOM.zones)) {
+                const rect = el.getBoundingClientRect();
+                if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
+                    droppedZoneType = type;
+                    break;
+                }
+            }
+
+            if (droppedZoneType) {
+                if (droppedZoneType === state.currentItem.type) {
+                    // Correct Drop
+                    onCorrectAnswer(droppedZoneType);
+                } else {
+                    // Wrong Drop
+                    onWrongAnswer(droppedZoneType);
+                }
+            } else {
+                // Reset card back to center
+                resetCardPosition();
+            }
+        }
+
+        function resetCardPosition() {
+            state.itemPos.x = window.innerWidth / 2;
+            state.itemPos.y = window.innerHeight * 0.42;
+        }
+
+        // ==========================================
+        // 6. GAME RULES & SCORING LOGIC
+        // ==========================================
+        function onCorrectAnswer(zoneType) {
+            sound.playCorrect();
+            
+            state.combo += 1;
+            if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+
+            const comboMultiplier = Math.min(state.combo, 4);
+            const gainedScore = 100 * comboMultiplier;
+            state.score += gainedScore;
+
+            if (state.combo > 1) {
+                sound.playCombo();
+            }
+
+            // Spawn Particles
+            createExplosionParticles(state.itemPos.x, state.itemPos.y, state.currentItem.color);
+
+            // Update HUD
+            updateHUD();
+
+            // Next Item in Level Queue
+            spawnNextItem();
+        }
+
+        function onWrongAnswer(zoneType) {
+            sound.playWrong();
+            state.combo = 0;
+            state.hearts -= 1;
+
+            // Flash Screen & Zone Red Effect
+            const targetZone = DOM.zones[zoneType];
+            targetZone.classList.add('bg-red-600/50', 'border-red-500');
+            setTimeout(() => {
+                targetZone.classList.remove('bg-red-600/50', 'border-red-500');
+            }, 300);
+
+            updateHUD();
+
+            if (state.hearts <= 0) {
+                endGame(false, "พลังชีวิตหมด!");
+            } else {
+                resetCardPosition();
+            }
+        }
+
+        function spawnNextItem() {
+            if (state.itemsQueue.length > 0) {
+                state.currentItem = state.itemsQueue.shift();
+                resetCardPosition();
+                DOM.hintBox.classList.add('hidden');
+            } else {
+                // Level Completed!
+                onLevelComplete();
+            }
+        }
+
+        function updateHUD() {
+            DOM.scoreDisplay.textContent = state.score;
+            DOM.levelDisplay.textContent = state.currentLevelIdx + 1;
+            
+            // Hearts
+            let heartsHtml = '';
+            for (let i = 0; i < 3; i++) {
+                if (i < state.hearts) {
+                    heartsHtml += '<i class="fa-solid fa-heart text-rose-500 animate-pulse"></i>';
+                } else {
+                    heartsHtml += '<i class="fa-regular fa-heart text-slate-600"></i>';
+                }
+            }
+            DOM.heartsContainer.innerHTML = heartsHtml;
+
+            // Combo
+            if (state.combo > 1) {
+                DOM.comboBadge.classList.remove('hidden');
+                DOM.comboCount.textContent = state.combo;
+            } else {
+                DOM.comboBadge.classList.add('hidden');
+            }
+        }
+
+        // ==========================================
+        // 7. LEVEL PROGRESSION & MODAL ENGINE
+        // ==========================================
+        function startLevel(levelIdx) {
+            state.currentLevelIdx = levelIdx;
+            const levelData = GAME_LEVELS[levelIdx];
+            
+            DOM.levelTitle.textContent = levelData.title;
+            state.itemsQueue = [...levelData.items];
+            state.timeLeft = levelData.timeLimit;
+            
+            updateHUD();
+            spawnNextItem();
+
+            // Start Level Timer
+            if (state.timerInterval) clearInterval(state.timerInterval);
+            state.timerInterval = setInterval(() => {
+                if (!state.isPlaying) return;
+                state.timeLeft--;
+                DOM.timerDisplay.textContent = `${state.timeLeft}s`;
+                
+                if (state.timeLeft <= 0) {
+                    clearInterval(state.timerInterval);
+                    endGame(false, "หมดเวลาแล้ว!");
+                }
+            }, 1000);
+        }
+
+        function onLevelComplete() {
+            sound.playLevelComplete();
+            clearInterval(state.timerInterval);
+            state.isPlaying = false;
+
+            const currentLevel = GAME_LEVELS[state.currentLevelIdx];
+
+            // Show Knowledge Modal
+            DOM.knowledgeTitle.textContent = currentLevel.knowledge.title;
+            DOM.knowledgeBody.innerHTML = currentLevel.knowledge.content;
+
+            if (state.currentLevelIdx >= GAME_LEVELS.length - 1) {
+                DOM.nextLevelBtn.innerHTML = `<span>ดูสรุปผลการทดลอง</span> <i class="fa-solid fa-trophy"></i>`;
+            } else {
+                DOM.nextLevelBtn.innerHTML = `<span>ไปด่านถัดไป</span> <i class="fa-solid fa-arrow-right"></i>`;
+            }
+
+            DOM.knowledgeModal.classList.remove('hidden');
+        }
+
+        DOM.nextLevelBtn.addEventListener('click', () => {
+            sound.init();
+            DOM.knowledgeModal.classList.add('hidden');
+            
+            if (state.currentLevelIdx < GAME_LEVELS.length - 1) {
+                state.isPlaying = true;
+                startLevel(state.currentLevelIdx + 1);
+            } else {
+                // Game Fully Completed!
+                endGame(true, "คุณผ่านการทดลองทั้งหมดแล้ว!");
+            }
+        });
+
+        function endGame(isVictory, message) {
+            state.isPlaying = false;
+            clearInterval(state.timerInterval);
+
+            const totalTime = Math.round((performance.now() - state.startTime) / 1000);
+
+            // Calculate Rank (S, A, B, C)
+            let rank = "C";
+            let rankColor = "text-slate-400";
+            if (isVictory && state.score >= 1800 && state.hearts === 3) {
+                rank = "RANK S";
+                rankColor = "text-amber-400";
+            } else if (isVictory && state.score >= 1200) {
+                rank = "RANK A";
+                rankColor = "text-cyan-400";
+            } else if (isVictory) {
+                rank = "RANK B";
+                rankColor = "text-emerald-400";
+            }
+
+            DOM.rankBadge.textContent = rank;
+            DOM.rankBadge.className = `text-4xl font-black tracking-wider ${rankColor}`;
+
+            DOM.endTitle.textContent = isVictory ? "🎉 การทดลองเสร็จสมบูรณ์!" : "💀 จบการทดลอง";
+            DOM.endSubtitle.textContent = message;
+            DOM.finalScore.textContent = state.score;
+            DOM.finalTime.textContent = `${totalTime} วินาที`;
+
+            // Calculate Achievements
+            const badges = [];
+            if (isVictory) badges.push({ icon: 'fa-graduation-cap', text: 'นักวิทยาศาสตร์น้อย' });
+            if (state.maxCombo >= 4) badges.push({ icon: 'fa-bolt', text: 'Combo Master (x4)' });
+            if (state.hearts === 3 && isVictory) badges.push({ icon: 'fa-shield-halved', text: 'ไร้รอยขีดข่วน (Flawless)' });
+            if (totalTime < 90 && isVictory) badges.push({ icon: 'fa-stopwatch', text: 'นักวิเคราะห์ความเร็วสูง' });
+
+            DOM.achievementsList.innerHTML = badges.map(b => `
+                <span class="px-2.5 py-1 rounded-lg bg-indigo-950 border border-indigo-500/40 text-indigo-300 font-semibold text-xs flex items-center gap-1.5">
+                    <i class="fa-solid ${b.icon} text-amber-400"></i> ${b.text}
+                </span>
+            `).join('');
+
+            DOM.endGameModal.classList.remove('hidden');
+        }
+
+        // ==========================================
+        // 8. CANVAS RENDER LOOP & VISUAL EFFECTS
+        // ==========================================
+        function createExplosionParticles(x, y, color) {
+            for (let i = 0; i < 28; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * 8 + 2;
+                state.particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    radius: Math.random() * 5 + 3,
+                    color: color || '#3B82F6',
+                    alpha: 1,
+                    life: 1
+                });
+            }
+        }
+
+        function updateAndRenderParticles(ctx) {
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const p = state.particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.15; // Gravity
+                p.alpha -= 0.025;
+
+                if (p.alpha <= 0) {
+                    state.particles.splice(i, 1);
+                    continue;
+                }
+
+                ctx.save();
+                ctx.globalAlpha = p.alpha;
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        // Draw Active Item Hologram Card
+        function drawActiveCard(ctx) {
+            if (!state.currentItem) return;
+
+            const { x, y } = state.itemPos;
+            const width = 220;
+            const height = 110;
+            const radius = 16;
+
+            ctx.save();
+            ctx.translate(x, y);
+
+            // Pulse scale when dragging
+            if (state.isDragging) {
+                ctx.scale(1.08, 1.08);
+            }
+
+            // Glow Shadow
+            ctx.shadowColor = state.currentItem.color;
+            ctx.shadowBlur = state.isDragging ? 25 : 12;
+
+            // Card Background Glass Box
+            ctx.beginPath();
+            ctx.roundRect(-width / 2, -height / 2, width, height, radius);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = state.currentItem.color;
+            ctx.stroke();
+
+            // FontAwesome Icon (Draw circle with text name)
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 16px Prompt, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(state.currentItem.name, 0, -10);
+
+            // Subtitle Tag
+            ctx.fillStyle = state.currentItem.color;
+            ctx.font = '600 11px Prompt, sans-serif';
+            ctx.fillText('ลากลงโซนเพื่อตอบ', 0, 22);
+
+            ctx.restore();
+        }
+
+        // Draw Hand Skeleton Cursor & Pinch Visualizer
+        function drawHandCursor(ctx) {
+            if (state.handCursor.x < 0 || !state.isCameraActive) return;
+
+            const { x, y, isPinching } = state.handCursor;
+
+            ctx.save();
+            
+            // Outer Ring
+            ctx.beginPath();
+            ctx.arc(x, y, isPinching ? 18 : 28, 0, Math.PI * 2);
+            ctx.strokeStyle = isPinching ? '#10B981' : '#38BDF8';
+            ctx.lineWidth = isPinching ? 4 : 2;
+            ctx.stroke();
+
+            // Center Point
+            ctx.beginPath();
+            ctx.arc(x, y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = isPinching ? '#10B981' : '#38BDF8';
+            ctx.fill();
+
+            // Pinch Indicator Label
+            if (isPinching) {
+                ctx.fillStyle = '#10B981';
+                ctx.font = 'bold 12px Prompt, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('จับอยู่ (GRAB)', x, y - 30);
+            }
+
+            ctx.restore();
+        }
+
+        // Main Render Loop decoupled from MediaPipe
+        function drawLoop() {
+            // Calculate FPS
+            const now = performance.now();
+            const delta = now - state.lastFrameTime;
+            state.lastFrameTime = now;
+            state.fps = Math.round(1000 / delta);
+            if (DOM.fpsDisplay && Math.random() < 0.05) {
+                DOM.fpsDisplay.textContent = `FPS: ${state.fps || 60}`;
+            }
+
+            // Clear Canvas
+            DOM.ctx.clearRect(0, 0, DOM.canvas.width, DOM.canvas.height);
+
+            if (state.isPlaying) {
+                // Render Active Card
+                drawActiveCard(DOM.ctx);
+
+                // Render Explosion Particles
+                updateAndRenderParticles(DOM.ctx);
+            }
+
+            // Render Hand Tracking Visualizer
+            drawHandCursor(DOM.ctx);
+
+            requestAnimationFrame(drawLoop);
+        }
+
+        // ==========================================
+        // 9. UI EVENT LISTENERS & INITIALIZATION
+        // ==========================================
+        function initControls() {
+            // Sound Toggle
+            DOM.soundToggleBtn.addEventListener('click', () => {
+                sound.muted = !sound.muted;
+                DOM.soundToggleBtn.innerHTML = sound.muted ? 
+                    '<i class="fa-solid fa-volume-xmark text-rose-400 text-lg"></i>' : 
+                    '<i class="fa-solid fa-volume-high text-lg"></i>';
+            });
+
+            // Hint Button
+            DOM.hintBtn.addEventListener('click', () => {
+                sound.init();
+                if (state.currentItem) {
+                    DOM.hintText.textContent = `คำใบ้: ${state.currentItem.hint}`;
+                    DOM.hintBox.classList.remove('hidden');
+                }
+            });
+
+            // Start Game with WebAR Camera
+            DOM.startGameBtn.addEventListener('click', () => {
+                sound.init();
+                DOM.startModal.classList.add('hidden');
+                startCamera();
+                startGameEngine();
+            });
+
+            // Start Game with Fallback Input
+            DOM.startFallbackBtn.addEventListener('click', () => {
+                sound.init();
+                DOM.startModal.classList.add('hidden');
+                state.isCameraActive = false;
+                DOM.inputModeText.textContent = "Touch/Mouse";
+                startGameEngine();
+            });
+
+            // Restart Game Button
+            DOM.restartBtn.addEventListener('click', () => {
+                sound.init();
+                DOM.endGameModal.classList.add('hidden');
+                startGameEngine();
+            });
+
+            setupFallbackInput();
+        }
+
+        function startGameEngine() {
+            state.isPlaying = true;
+            state.score = 0;
+            state.combo = 0;
+            state.maxCombo = 0;
+            state.hearts = 3;
+            state.startTime = performance.now();
+
+            startLevel(0);
+        }
+
+        // Window Load Initialization
+        window.onload = function() {
+            initControls();
+            requestAnimationFrame(drawLoop);
+        };
+    </script>
+</body>
+</html>
